@@ -20,6 +20,21 @@ jobs:
       - uses: actions/checkout@v6
       - name: Unpack reader.zip
         run: unzip -q reader.zip -d site && test -f site/index.html
+      - name: Add the natural voice model
+        # About 92 MB, too big to upload by hand. It is fetched here and only used if its fingerprint matches.
+        run: |
+          cd site/voice/v1
+          want=$(jq -r .modelSha256 manifest.json)
+          good() { ls kokoro-q8.part*.bin >/dev/null 2>&1 && [ "$(cat kokoro-q8.part*.bin | sha256sum | cut -d' ' -f1)" = "$want" ]; }
+          tmp=$(mktemp -d)
+          (cd "$tmp" && npm pack --silent kokoro-q8-shards@1.0.0 && tar -xzf ./*.tgz) && cp "$tmp"/package/kokoro-q8.part*.bin . || true
+          if ! good; then
+            rm -f kokoro-q8.part*.bin
+            curl -fsSL -o "$tmp/model.onnx" https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model_quantized.onnx &&
+              split -b 17825792 -d -a 1 --additional-suffix=.bin "$tmp/model.onnx" kokoro-q8.part || true
+          fi
+          chmod 644 kokoro-q8.part*.bin 2>/dev/null || true
+          if good; then echo "Voice model added."; else rm -f kokoro-q8.part*.bin; echo "::warning::The voice model could not be fetched. The app is published without it."; fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
